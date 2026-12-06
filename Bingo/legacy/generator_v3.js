@@ -121,11 +121,13 @@ var generator_v3 = function(layout, difficulty, bingoList)
 	{
 		// Keep track of how many times we've tried to generate a goal
 		var failSafe = 0;
+		var attempts = 0;
 
 		GoalGen:
 		do
 		{
 			failSafe++;
+			if (++attempts > 5000) throw new Error("Legacy goal selection exhausted.");
 
 			// Generate a new goal candidate from the list of goals
 			var rng = Math.floor((Math.random() * bingoList[sheetLayout[i]].length - 1) + 1);

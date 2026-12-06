@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Minecraft Bingo Goal Audit</title>
+    <link rel="icon" href="icon.png">
+    <link rel="stylesheet" href="audit.css">
+    <script defer src="goals.js"></script>
+    <script defer src="audit.js"></script>
+</head>
+<body>
+    <main class="audit">
+        <header class="page-header">
+            <div>
+                <a class="back-link" href="index.html">‹ Bingo</a>
+                <h1>Goal audit</h1>
+            </div>
+            <div class="transfer">
+                <button id="copy-feedback" type="button">Copy feedback</button>
+                <button id="export-review" type="button">Export progress</button>
+                <label class="file-button">Import progress<input id="import-review" type="file" accept=".json,application/json"></label>
+            </div>
+        </header>
+
+        <section class="progress-panel" aria-label="Review progress">
+            <div class="progress-heading">
+                <strong id="progress-label"></strong>
+                <span id="storage-status">Progress saves in this browser.</span>
+            </div>
+            <progress id="review-progress" aria-labelledby="progress-label"></progress>
+            <p id="progress-breakdown"></p>
+        </section>
+
+        <div class="filters">
+            <label for="goal-search">Search goals<input id="goal-search" type="search" placeholder="Goal or requirement"></label>
+            <label for="tier-filter">Difficulty
+                <select id="tier-filter"><option value="">All tiers</option></select>
+            </label>
+            <label for="status-filter">Review status
+                <select id="status-filter">
+                    <option value="pending">Unreviewed</option>
+                    <option value="">All goals</option>
+                    <option value="keep">Keep</option>
+                    <option value="revise">Needs changes</option>
+                    <option value="remove">Propose removal</option>
+                </select>
+            </label>
+        </div>
+
+        <div class="workspace">
+            <section class="goal-list-panel" aria-labelledby="goal-list-heading">
+                <div class="panel-heading">
+                    <h2 id="goal-list-heading">Goals</h2>
+                    <span id="filtered-count"></span>
+                </div>
+                <ul id="goal-list" aria-label="Matching goals"></ul>
+                <p id="list-empty" class="empty-message" hidden>No goals match these filters.</p>
+            </section>
+
+            <section class="review-panel" aria-label="Selected goal">
+                <p id="review-empty" class="empty-message" hidden>Change the filters to select a goal.</p>
+                <div id="goal-review" hidden>
+                    <p id="goal-tier" class="current-tier"></p>
+                    <h2 id="goal-title" tabindex="-1"></h2>
+                    <p id="goal-requirement" class="requirement" hidden></p>
+                    <div class="decisions" aria-label="Review decision">
+                        <button type="button" data-decision="keep" aria-pressed="false">Keep</button>
+                        <button type="button" data-decision="revise" aria-pressed="false">Needs changes</button>
+                        <button type="button" data-decision="remove" aria-pressed="false">Propose removal</button>
+                    </div>
+                    <div class="review-fields">
+                        <label for="suggested-title">Suggested wording<input id="suggested-title" type="text" maxlength="240"></label>
+                        <label for="suggested-tier">Suggested difficulty
+                            <select id="suggested-tier"><option value="">Keep current difficulty</option></select>
+                        </label>
+                        <label for="review-notes">Notes<textarea id="review-notes" rows="5" maxlength="4000"></textarea></label>
+                    </div>
+                    <button id="clear-decision" type="button" hidden>Mark unreviewed</button>
+                </div>
+            </section>
+        </div>
+
+        <div class="audit-footer">
+            <p id="audit-message" role="status"></p>
+            <button id="undo-decision" type="button" hidden>Undo last decision</button>
+        </div>
+    </main>
+</body>
+</html>

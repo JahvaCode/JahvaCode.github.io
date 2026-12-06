@@ -1,163 +1,198 @@
+let bingoSession = null;
 
-var peer = null;
-
-//TODO: host migration :)
+function multiplayerStatus(message, active = false) {
+    $("#connection-status").text(message);
+    $("#connection").text(active ? "Disconnect" : "Open Connection");
+}
 
 function initConnection() {
-    if (peer !== null)
-        peer.destroy();
-    
-    peer = new Peer();
+    if (bingoSession) {
+        resetConnection("Disconnected.");
+        return;
+    }
+    if (typeof Peer !== "function") {
+        multiplayerStatus("Multiplayer could not load. Reload the page and try again.");
+        return;
+    }
 
-    peer.on('open', function(id) {
-        var conn = peer.connect("jahvabingo-" + SEED);
-        $("#connection").html("Opened");
+    const inviteId = gup("room");
+    if (inviteId && !/^jahvabingo-v2-[a-f0-9]{32}$/.test(inviteId)) {
+        multiplayerStatus("Invalid multiplayer invite. Ask the host for a new link.");
+        return;
+    }
+    const id = inviteId || "jahvabingo-v2-" + Array.from(
+        crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")
+    ).join("");
+    const session = {
+        id,
+        host: !inviteId,
+        clients: new Set(),
+        ready: false,
+        timer: null,
+        fingerprint: JSON.stringify([
+            VERSION.id, DIFFICULTY, LAYOUT, SEED,
+            $("#bingo td").map((_, square) => square.textContent).get()
+        ])
+    };
+    bingoSession = session;
+    multiplayerStatus(session.host ? "Opening connection…" : "Joining the shared board…", true);
+    startPeer(session);
+}
 
-        conn.on('open', function() {
-            $("#connection").html("Connected");
-        });
+async function getPeerOptions() {
+    const iceServers = [{ urls: "stun:stun.l.google.com:19302" }];
+    const endpoint = document.querySelector('meta[name="bingo-turn-credentials"]')?.content;
+    if (endpoint) {
+        try {
+            const response = await fetch(endpoint, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+            if (!response.ok) throw new Error("TURN credential request failed");
+            const credentials = await response.json();
+            if (!Array.isArray(credentials.iceServers)) throw new Error("Invalid TURN credential response");
+            iceServers.push(...credentials.iceServers);
+        } catch (error) {
+            console.warn("TURN credentials unavailable. Trying a direct connection.", error);
+        }
+    }
+    return { secure: true, config: { iceServers } };
+}
 
-        conn.on('data', function(data) {
-            onClientReceive(JSON.parse(data));
-        });
+async function startPeer(session) {
+    const options = await getPeerOptions();
+    if (bingoSession !== session) return;
+    const peer = session.host ? new Peer(session.id, options) : new Peer(options);
+    session.peer = peer;
+    session.timer = setTimeout(() => {
+        resetConnection("Connection timed out. Open it again to retry.");
+    }, 15000);
 
-        conn.on('error', function(err) {
-            console.log(err);
-        });
+    peer.on("error", error => {
+        if (bingoSession !== session || session.peer !== peer) return;
+        resetConnection(error.type === "peer-unavailable" ?
+            "This invite has expired or the host is offline." :
+            "Multiplayer connection failed. Open it again to retry.");
     });
 
-    peer.on('error', function(err) {
-        if (err.type === 'peer-unavailable') {
-            peer.destroy();
-            initHost();
+    peer.on("disconnected", () => {
+        if (bingoSession === session && session.peer === peer) {
+            resetConnection("Lost contact with the signaling server. Open the connection again to retry.");
         }
     });
-}
 
-function initHost() {
-    peer = new Peer("jahvabingo-" + SEED);
-
-    peer.on('open', function(id) {
-        console.log("Hosting on: " + id);
-        $("#connection").html("Opened");
-    });
-
-    peer.on('connection', function(c) {
-        console.log("connected: " + c.peer);
-        $("#connection").html("Connected");
-
-        c.on('data', function(data) {
-			onHostReceive(c, data);
-		});
-
-        c.on('open', function() {
-            for (var i = 1; i <= 25; ++i)
-            {
-                console.log("sending board to new connection");
-                c.send(JSON.stringify({"id": "slot" + i, "colour": $("#slot" + i).attr("class")}));
-            }
-        });
-    });
-}
-
-function initConnectionOld() {
-    host = true;
-    conns.forEach(item => item.close());
-    conns = [];
-
-    if (peer !== null)
-        peer.destroy();
-
-    peer = new Peer("jahvabingo-" + SEED, {debug: 2});
-
-    peer.on('error', function(err) {
-        console.log(err);
-        if (err.type === 'peer-unavailable')
-        {
-            console.log("no-id!!");
-            peer.destroy();
-            peer = new Peer(null, {reliable: true});
-            peer.on('open', function(id) {
-                $("#connection").html("Opened");
-                console.log("ID2: " + id);
-                var c = peer.connect("jahvabingo-" + SEED, {reliable: true, debug: 2});
-            
-                c.on('open', function() {
-                    console.log("connected: " + c.peer);
-                    $("#connection").html("Connected");
-                });
-                
-                c.on('data', function(data) {
-                    onClientReceive(JSON.parse(data));
-                });
+    peer.on("open", () => {
+        if (bingoSession !== session || session.peer !== peer) return;
+        if (session.host) {
+            clearTimeout(session.timer);
+            session.ready = true;
+            const invite = new URL(location.href);
+            invite.searchParams.set("room", session.id);
+            $("#room-invite").prop("hidden", false);
+            $("#invite-link").val(invite.href);
+            updatePlayerCount(session);
+        } else {
+            const host = peer.connect(session.id, {
+                reliable: true,
+                serialization: "json",
+                metadata: session.fingerprint
             });
-            host = false;
+            if (host) watchHost(session, host);
+            else resetConnection("Could not join the board. Open the connection again to retry.");
         }
     });
 
-    peer.on('open', function(id) {
-		console.log("ID: " + id);
-        $("#connection").html("Opened");
-	});
-
-    peer.on('connection', function(c) {
-		console.log("connected: " + c.peer);
-        $("#connection").html("Connected");
-        c.on('data', function(data) {
-			onHostReceive(c, data);
-		});
-		
-		c.on('close', function() {
-			conns = conns.filter(item => item !== c);
-		});
-
-        c.on('open', function() {
-            for (var i = 1; i <= 25; ++i)
-            {
-                console.log("sending board to new connection");
-                c.send(JSON.stringify({"id": "slot" + i, "colour": $("#slot" + i).attr("class")}));
-            }
-        });
-
-		conns.push(c);
+    peer.on("connection", client => {
+        if (bingoSession !== session || !session.host) {
+            client.close();
+            return;
+        }
+        watchClient(session, client);
     });
 }
 
-function onClientReceive(data) {
-    var square = $("#" + data.id);
-	square.removeClass(ALL_COLOURS);
-	square.addClass(data.colour);
+function watchHost(session, host) {
+    session.connection = host;
+    host.on("data", message => {
+        if (bingoSession !== session || !message) return;
+        if (message.type === "wrong-board" && !session.ready) {
+            resetConnection("This invite is for a different board. Open the original invite link.");
+        } else if (message.type === "board" && !session.ready && Array.isArray(message.colours) &&
+            message.colours.length === SQUARE_COUNT && message.colours.every(colour => ALL_COLOURS.includes(colour))) {
+            forEachSquare((i, square) => applySquareColour(square, message.colours[i]));
+            clearTimeout(session.timer);
+            session.ready = true;
+            multiplayerStatus("Connected to the host.", true);
+        } else if (session.ready && validMark(message)) {
+            paintRemoteMark(message);
+        }
+    });
+    const hostLeft = () => {
+        if (bingoSession === session) resetConnection("Disconnected from the host. Open the connection again to retry.");
+    };
+    host.on("close", hostLeft);
+    host.on("error", hostLeft);
 }
 
-function onHostReceive(conn, data) {
-    // ignore conn
-    if (conn !== null)
-        onClientReceive(JSON.parse(data));
+function watchClient(session, client) {
+    client.on("open", () => {
+        if (bingoSession !== session) return;
+        if (client.metadata !== session.fingerprint) {
+            client.send({ type: "wrong-board" });
+            return;
+        }
+        const colours = [];
+        forEachSquare((i, square) => colours[i] = getColourClass(square));
+        session.clients.add(client);
+        client.send({ type: "board", colours });
+        updatePlayerCount(session);
+    });
+    client.on("data", message => {
+        if (bingoSession !== session || !session.clients.has(client) || !validMark(message)) return;
+        paintRemoteMark(message);
+        broadcastMark(session, message);
+    });
+    const removeClient = () => {
+        if (session.clients.delete(client) && bingoSession === session) updatePlayerCount(session);
+    };
+    client.on("close", removeClient);
+    client.on("error", removeClient);
+}
 
-    for (x in peer.connections)
-        if (x !== conn)
-            peer.connections[x][0].send(data);
-} 
+function updatePlayerCount(session) {
+    const count = session.clients.size;
+    multiplayerStatus(count === 0 ? "Waiting for players. Copy the invite link to share this board." :
+        `Hosting ${count} connected ${count === 1 ? "player" : "players"}.`, true);
+}
 
-function updateConnectionSquare(square, colourClass) {
-    if (peer != null)
-    {
-        var data = {"id": square.attr('id'), "colour": colourClass};
+function validMark(message) {
+    return message && message.type === "mark" && Number.isInteger(message.slot) &&
+        message.slot >= 1 && message.slot <= SQUARE_COUNT && ALL_COLOURS.includes(message.colour);
+}
 
-        if (host)
-            onHostReceive(null, JSON.stringify(data));
-        else
-            conns[0].send(JSON.stringify(data));
+function paintRemoteMark(message) {
+    applySquareColour($("#slot" + message.slot), message.colour);
+}
+
+function broadcastMark(session, message) {
+    for (const client of session.clients) {
+        if (client.open) client.send(message);
     }
 }
 
-function resetConnection() {
-    host = true;
+function updateConnectionSquare(square, colour) {
+    const session = bingoSession;
+    if (!session?.ready) return;
+    const message = { type: "mark", slot: Number(square.attr("id").slice(4)), colour };
+    if (session.host) broadcastMark(session, message);
+    else if (session.connection.open) session.connection.send(message);
+}
 
-    if (peer !== null)
-        peer.destroy();
-    peer = null;
-    tmp = false;
-
-    $("#connection").html("Open Connection");
+function resetConnection(message = "") {
+    const session = bingoSession;
+    bingoSession = null;
+    if (session) {
+        clearTimeout(session.timer);
+        session.peer?.destroy();
+    }
+    $("#room-invite").prop("hidden", true);
+    $("#invite-link").val("");
+    multiplayerStatus(message);
 }

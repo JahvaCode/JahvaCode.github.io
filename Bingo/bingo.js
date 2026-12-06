@@ -24,31 +24,31 @@ var LOCK_MODE = false;
 
 var hoveredSquare;
 
-// Defines which version uses which goals array/algorithm function
-// (by convention `bingoList_v1` is defined in the file goals_v1.js,
-// but it could be different of course).
-//
-// Of course you wouldn't want to create a new version for every change,
-// just when you feel like you want to "release" a stable state. For that
-// either rename the current unstable version (and then maybe create files
-// for a new unstable version) or create new files/a new entry for the
-// release.
-//
-// The version is a string, so theoretically it doesn't have to just be
-// numbers (although maybe just numbers would be better).
-//
-// The name is used for display purposes only.
+// Keep a version ID and its generator/catalog together so shared links can be replayed.
 var VERSIONS = [
+	{ id: "26.3l", name: "Java 26.3", goals: currentGoals, generator: generateBoard, stable: true },
+	{ id: "26.3k", name: "Java 26.3 (player audit)", goals: playerAudit26_3.goals, tags: playerAudit26_3.tags, generator: generateBoard, stable: true },
+	{ id: "26.3j", name: "Java 26.3 (board balance)", goals: boardBalance26_3.goals, tags: boardBalance26_3.tags, generator: generateBoard, stable: true },
+	{ id: "26.3i", name: "Java 26.3 (research catalog)", goals: research26_3.goals, tags: research26_3.tags, generator: generateBoard, stable: true },
+	{ id: "26.3h", name: "Java 26.3 (death messages)", goals: deathMessages26_3.goals, tags: deathMessages26_3.tags, generator: generateBoard, stable: true },
+	{ id: "26.3g", name: "Java 26.3 (catalog sweep)", goals: catalogSweep26_3.goals, tags: catalogSweep26_3.tags, generator: generateBoard, stable: true },
+	{ id: "26.3f", name: "Java 26.3 (flagged goals)", goals: flagged26_3.goals, tags: flagged26_3.tags, generator: generateBoard, stable: true },
+	{ id: "26.3e", name: "Java 26.3 (goal review)", goals: review26_3.goals, tags: review26_3.tags, generator: generateBoard, stable: true },
+	{ id: "26.3d", name: "Java 26.3 (interactions catalog)", goals: interactions26_3.goals, tags: interactions26_3.tags, generator: generateBoard, stable: true },
+	{ id: "26.3c", name: "Java 26.3 (difficulty review)", goals: difficultyReview26_3.goals, tags: difficultyReview26_3.tags, generator: generateBoard, stable: true },
+	{ id: "26.3b", name: "Java 26.3 (mechanics catalog)", goals: mechanics26_3.goals, tags: mechanics26_3.tags, generator: generateBoard, stable: true },
+	{ id: "26.3", name: "Java 26.3 (first catalog)", goals: first26_3.goals, tags: first26_3.tags, generator: generateBoard, stable: true },
 	{ id:"1", name:"v1 [1.12.2]",		goals: bingoList_v1, generator: generator_v1, stable: true },
 	{ id:"2", name:"v2 [1.12.2]",		goals: bingoList_v2, generator: generator_v2, stable: true },
 	{ id:"3", name:"v3 [1.13.2]", 		goals: bingoList_v3, generator: generator_v2, stable: true },
 	{ id:"4", name:"v4 [1.16.5]", 		goals: bingoList_v4, generator: generator_v3, stable: true },
-	{ id:"dev", name:"dev [1.16.5]", 	goals: bingoList_v5, generator: generator_v3, stable: false }, // Dev version
-	{ id:"adam", name: "1.21", 		goals: bingoList_v5, generator: generator_v3, stable: true},
+	{ id: "dev", name: "dev [1.21]", goals: publicGoals1_21, generator: generator_v3, stable: false },
+	{ id: "adam", name: "Java 1.21 (previous public catalog)", goals: publicGoals1_21, generator: generator_v3, stable: true },
+	{ id: "adam19", name: "Adam [1.19.2]", goals: bingoList_v5, generator: generator_v3, stable: true },
 ];
 
 // This is the newest stable version that users not specifying a version will get
-var LATEST_VERSION = "adam";
+var LATEST_VERSION = "26.3l";
 
 const SQUARE_COUNT = 25;
 const NODE_TYPE_TEXT = 3;
@@ -102,13 +102,13 @@ $(document).ready(function()
 	bingoSquares.click(function()
 	{
 		const square = $(this);
-		if (!LOCK_MODE || COLOUR_SELECTIONS[COLOURCOUNT].filter(x => square.hasClass(x)).length > 0)
+		if (canMarkSquare(square))
 			setSquareColor(square, nextColour(square));
 	});
 	bingoSquares.contextmenu(function()
 	{
 		const square = $(this);
-		if (!LOCK_MODE || COLOUR_SELECTIONS[COLOURCOUNT].filter(x => square.hasClass(x)).length > 0)
+		if (canMarkSquare(square))
 			setSquareColor(square, prevColour(square));
 		return false;
 	});
@@ -148,7 +148,7 @@ $(document).ready(function()
 		// Fill the #goalTooltip with the content from the goal
 		var tooltipImg = hoveredSquare.attr(TOOLTIP_IMAGE_ATTR_NAME);	
 		var tooltipText = hoveredSquare.attr(TOOLTIP_TEXT_ATTR_NAME);
-		$("#tooltipimg").attr('src', tooltipImg);
+		$("#tooltipimg").attr('src', tooltipImg || null);
 		$("#tooltipimg").toggle(tooltipImg != "");
 		$("#tooltiptext").text(tooltipText);
 	},function(e)
@@ -174,7 +174,7 @@ $(document).ready(function()
 	};
 	$(document).on("keydown", function(e)
 	{
-		if (hoveredSquare && e.which in SHORTCUT_COLOURS)
+		if (hoveredSquare && e.which in SHORTCUT_COLOURS && canMarkSquare(hoveredSquare))
 		{
 			setSquareColor(hoveredSquare, SHORTCUT_COLOURS[e.which]);
 		}
@@ -252,57 +252,19 @@ function loadSettings()
 	getSettingsFromLocalStorage();
 }
 
-function getSettingsFromURL()
-{
-	/**
-	 * URL Format: ?s=[difficulty]-[hideTable]_[seed]
-	 *
-	 * The seed should always be last, so in order to be able to add more settings,
-	 * settings and the seed are separated from eachother.
-	 */
-	var split = gup("s").split("_");
-	if (split.length == 2)
-	{
-		var settings = split[0].split("-");
-		SEED = split[1];
+function getSettingsFromURL() {
+	const [encodedSettings, seed, ...extraParts] = gup("s").split("_");
+	const [difficulty, hidden, streamerMode, version] = encodedSettings.split("-");
+	const validSeed = Boolean(seed) && extraParts.length === 0;
+	SEED = validSeed ? seed : null;
+	DIFFICULTY = /^[1-5]$/.test(difficulty) && validSeed ? Number(difficulty) : 3;
+	HIDDEN = validSeed && hidden === "1";
+	STREAMER_MODE = validSeed && streamerMode === "1";
+	VERSION = getVersion(version || (validSeed ? "adam" : LATEST_VERSION)) || getVersion(LATEST_VERSION);
+	LAYOUT = gup("layout") === "set" ? "set" : "random";
+	if (!SEED) newSeed(false);
 
-		DIFFICULTY = parseInt(settings[0]);
-		HIDDEN = settings[1] == "1";
-		STREAMER_MODE = settings[2] == "1";
-		var selectedVersion = settings[3];
-	}
-
-	// Set default values
-	if (isNaN(DIFFICULTY) || DIFFICULTY < 1 || DIFFICULTY > 5)
-	{
-		DIFFICULTY = 3;
-	}
-
-	VERSION = getVersion(selectedVersion);
-	if (VERSION == undefined) {
-		VERSION = getVersion(LATEST_VERSION);
-	}
-
-	// If there isn't a seed, make a new one
-	if (!SEED)
-	{
-		newSeed(false);
-	}
-
-	// Grab the layout setting from the URL
-	LAYOUT = gup( 'layout' );
-
-	if (LAYOUT == "set")
-	{
-		// Set the layout settings' text
-		// document.getElementById("whatlayout").innerHTML="Set Layout";
-	}
-	else
-	{
-		LAYOUT = "random";
-		// document.getElementById("whatlayout").innerHTML="Random Layout";
-	}
-
+	updateLayout();
 	updateHidden();
 	updateStreamerMode();
 	updateDifficulty();
@@ -310,17 +272,25 @@ function getSettingsFromURL()
 	generateNewSheet();
 }
 
+function getLocalSetting(name) {
+	try {
+		return localStorage.getItem(name);
+	} catch {
+		return null;
+	}
+}
+
 function getSettingsFromLocalStorage()
 {
-	const savedColourSymbols = localStorage.getItem(COLOUR_SYMBOLS_SETTING_NAME);
+	const savedColourSymbols = getLocalSetting(COLOUR_SYMBOLS_SETTING_NAME);
 	if (savedColourSymbols != null)
 	{
 		COLOURSYMBOLS = savedColourSymbols == "true" ? true : false;
 	}
 	updateColourSymbols();
 
-	const savedColourCount = localStorage.getItem(COLOUR_COUNT_SETTING_NAME);
-	if (savedColourCount != null)
+	const savedColourCount = getLocalSetting(COLOUR_COUNT_SETTING_NAME);
+	if (/^[0-2]$/.test(savedColourCount))
 	{
 		changeColourCount(savedColourCount);
 	}
@@ -330,7 +300,7 @@ function getSettingsFromLocalStorage()
 		updateColourCount();
 	}
 
-	const savedColourTheme = localStorage.getItem(COLOUR_THEME_SETTING_NAME);
+	const savedColourTheme = getLocalSetting(COLOUR_THEME_SETTING_NAME);
 	DARK_MODE = (savedColourTheme == DARK_MODE_CLASS_NAME);
 	updateDarkMode();
 }
@@ -353,25 +323,37 @@ function forEachSquare(f)
 function generateNewSheet()
 {
 	resetConnection();
+	$("#connection").prop("disabled", false);
+	$("#board-error").prop("hidden", true);
 	$(".seed_for_copying").val(SEED);
 	$(".seed_for_copying").attr("size", SEED.length);
-
-	// Reset the random seed
-	Math.seedrandom(SEED);
 
 	// Reset every goal square
 	forEachSquare((i, square) => {
 		square.contents().filter(function(){ return this.nodeType == NODE_TYPE_TEXT; }).remove();
-		setSquareColor(square, DEFAULT_SQUARE_CLASS_NAME);
+		applySquareColour(square, DEFAULT_SQUARE_CLASS_NAME);
+		square.attr(TOOLTIP_TEXT_ATTR_NAME, "").attr(TOOLTIP_IMAGE_ATTR_NAME, "");
 	});
 
-	var result = VERSION.generator(LAYOUT, DIFFICULTY, VERSION.goals);
+	let result;
+	const random = Math.random;
+	try {
+		Math.seedrandom(SEED);
+		result = VERSION.generator(LAYOUT, DIFFICULTY, VERSION.goals, VERSION.tags);
+		if (Array.from(result).filter(Boolean).length !== SQUARE_COUNT) throw new Error("Incomplete bingo card");
+	} catch (error) {
+		console.error(error);
+		$("#board-error").text("Could not generate this card. Try a new seed or another difficulty.").prop("hidden", false);
+		$("#connection").prop("disabled", true);
+		return;
+	} finally {
+		Math.random = random;
+	}
 
 	forEachSquare((i, square) => {
 		var goal = result[i];
 
-		//square.append(goal.generatedName + " " + goal.difficulty);
-		square.append(goal.generatedName);
+		square.append(document.createTextNode(goal.generatedName));
 
 		square.attr(TOOLTIP_TEXT_ATTR_NAME, goal.tooltiptext || "");
 		square.attr(TOOLTIP_IMAGE_ATTR_NAME, goal.tooltipimg || "");
@@ -386,14 +368,8 @@ function generateNewSheet()
 // Create a new seed
 function newSeed(remakeSheet)
 {
-	// Remove the current seed
-	Math.seedrandom();
-
 	// Making a new 5 digit seed
 	SEED = Math.floor((Math.random() * 90000) + 10000).toString();
-
-	// Set the new seed
-	Math.seedrandom(SEED);
 
 	// Update the seed in the URL
 	pushNewUrl();
@@ -405,28 +381,14 @@ function newSeed(remakeSheet)
 	}
 }
 
-// Change the layout
-function changeLayout()
-{
-	// Change the layout based on the current layout
-	if (LAYOUT == "set")
-	{
-		LAYOUT = "random";
+function updateLayout() {
+	$("#whatlayout").text(LAYOUT === "set" ? "Use Random Layout" : "Use Fixed Layout");
+}
 
-		// Update the button's text
-		document.getElementById("whatlayout").innerHTML="Set Layout";
-	}
-	else
-	{
-		LAYOUT = "set";
-
-		document.getElementById("whatlayout").innerHTML="Random Layout";
-	}
-
-	// Update the URL
+function changeLayout() {
+	LAYOUT = LAYOUT === "set" ? "random" : "set";
+	updateLayout();
 	pushNewUrl();
-
-	// Generate a new sheet
 	generateNewSheet();
 }
 
@@ -455,7 +417,7 @@ function toggleHidden()
 	// Invert HIDDEN setting, then update
 	HIDDEN = !HIDDEN;
 	updateHidden();
-	pushNewUrl();
+	pushNewUrl(true);
 }
 
 function popoutBingoCard(){
@@ -468,7 +430,7 @@ function toggleStreamerMode()
 	$(".dropdown").hide();
 	hideOptionsMenu();
 	updateStreamerMode();
-	pushNewUrl();
+	pushNewUrl(true);
 }
 
 function updateStreamerMode()
@@ -588,11 +550,15 @@ function toggleLockMode() {
 	}
 }
 
-function pushNewUrl()
+function pushNewUrl(keepInvite = false)
 {
 	var hidden = HIDDEN ? "1" : "0";
 	var streamerMode = STREAMER_MODE ? "1" : "0";
-	window.history.pushState('', "Sheet", "?s=" + DIFFICULTY + "-" + hidden + "-" + streamerMode + "-" + VERSION.id + "_" + SEED);
+	const query = new URLSearchParams({ s: DIFFICULTY + "-" + hidden + "-" + streamerMode + "-" + VERSION.id + "_" + SEED });
+	if (LAYOUT === "set") query.set("layout", "set");
+	const invite = keepInvite && gup("room");
+	if (invite) query.set("room", invite);
+	window.history.pushState(null, "", "?" + query);
 }
 
 function pushNewLocalSetting(name, value)
@@ -666,10 +632,18 @@ function fillVersionSelection()
 	});
 }
 
+function canMarkSquare(square) {
+	return square.text().trim() !== "" &&
+		(!LOCK_MODE || COLOUR_SELECTIONS[COLOURCOUNT].includes(getColourClass(square)));
+}
+
+function applySquareColour(square, colour) {
+	square.removeClass(ALL_COLOURS).addClass(colour);
+}
+
 function setSquareColor(square, colorClass)
 {
-	square.removeClass(ALL_COLOURS);
-	square.addClass(colorClass);
+	applySquareColour(square, colorClass);
 	updateConnectionSquare(square, colorClass);
 }
 
@@ -682,7 +656,7 @@ function copySeedToClipboard(id, event)
 			showCopiedTooltip(event);
 		}, err => {
 			console.error('Async: Could not copy text: ', err);
-			alert("Failed to copy seed to clipboard :/");
+			alert("Could not copy. Select the text and copy it manually.");
 		});
 	}
 	else
@@ -694,7 +668,7 @@ function copySeedToClipboard(id, event)
 			var successful = document.execCommand('copy');
 			if (!successful)
 			{
-				alert("Failed to copy seed to clipboard :/");
+				alert("Could not copy. Select the text and copy it manually.");
 			}
 			else
 			{
@@ -703,7 +677,7 @@ function copySeedToClipboard(id, event)
 		}
 		catch (err)
 		{
-			alert("Failed to copy seed to clipboard :/");
+			alert("Could not copy. Select the text and copy it manually.");
 		}
 
 		// Deselect
@@ -733,7 +707,7 @@ function createGoalExport()
 			tooltip: square.attr(TOOLTIP_TEXT_ATTR_NAME)
 		});
 	});
-	$("#export textarea").text(JSON.stringify(result));
+	$("#export textarea").val(JSON.stringify(result));
 	$("#export").show();
 }
 

@@ -101,8 +101,10 @@ var generator_v1 = function(layout, difficulty, bingoList)
 	
 	for (var i=0; i<=24; i++)
 	{		
+		var attempts = 0;
 		do
 		{
+			if (++attempts > 5000) throw new Error("Legacy goal selection exhausted.");
 			var cont = true;
 			
 			var rng = Math.floor((Math.random() * bingoList[sheetLayout[i]].length - 1) + 1);
